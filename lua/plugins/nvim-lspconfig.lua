@@ -1,27 +1,56 @@
 local zoolander = require("config.zoolander")
 
---- Build ty config, preferring the zoolander universe when present.
---- @return table
-local function ty_config()
-    local overlay_python = zoolander.ensure_ty_overlay()
-    if not overlay_python then
-        return {}
+--- Start pyrefly with the pinned executable Bazel `.typecheck` targets use, so
+--- editor diagnostics match CI. On a fresh box the executable is fetched via
+--- Bazel the first time a Python buffer opens.
+--- @param server string
+--- @param server_opts table opts passed through from LazyVim
+--- @return boolean true to prevent LazyVim from applying its own setup
+local function setup_pyrefly(server, server_opts)
+    local zoo_dir = zoolander.find_root()
+    if not zoo_dir then
+        vim.notify("pyrefly: no Zoolander checkout found; not starting", vim.log.levels.WARN)
+        return true
     end
 
-    return {
-        settings = {
-            ty = {
-                configuration = {
-                    environment = {
-                        -- Point ty at the cached overlay env so import
-                        -- resolution uses the real universe but avoids the
-                        -- incompatible uv-style pyvenv.cfg.
-                        python = overlay_python,
-                    },
-                },
-            },
-        },
-    }
+    local function start(path)
+        vim.lsp.config(
+            server,
+            vim.tbl_deep_extend("force", server_opts, {
+                cmd = { path, "lsp" },
+                root_markers = { "WORKSPACE", "pyrefly.toml", "pyproject.toml", ".git" },
+                -- Resolve the universe at each (re)start: fresh boxes create it
+                -- after Neovim may already be running. A venv picked through
+                -- venv-selector is kept.
+                before_init = function(params, config)
+                    local python = vim.tbl_get(config, "settings", "python", "pythonPath")
+                        or zoolander.find_universe_python(zoo_dir)
+                    config.settings = zoolander.pyrefly_settings(python)
+                    params.initializationOptions = config.settings.python
+                end,
+            })
+        )
+        vim.lsp.enable(server)
+    end
+
+    local path = zoolander.find_pyrefly(zoo_dir)
+    if path then
+        start(path)
+        return true
+    end
+
+    vim.api.nvim_create_autocmd("FileType", {
+        pattern = "python",
+        once = true,
+        callback = function()
+            zoolander.ensure_pyrefly(zoo_dir, function(resolved)
+                if resolved then
+                    start(resolved)
+                end
+            end)
+        end,
+    })
+    return true
 end
 
 --- Build the zlsp lspconfig definition for a given zoolander root.
@@ -87,7 +116,10 @@ return {
         ---@class PluginLspOpts
         opts = {
             servers = {
-                ty = ty_config(),
+                pyrefly = { mason = false },
+                -- Mason may still have ty installed; keep mason-lspconfig
+                -- from auto-enabling it alongside pyrefly.
+                ty = { enabled = false },
                 zlsp = {},
                 pyright = {
                     mason = false,
@@ -95,6 +127,7 @@ return {
                 },
             },
             setup = {
+                pyrefly = setup_pyrefly,
                 zlsp = setup_zlsp,
             },
         },

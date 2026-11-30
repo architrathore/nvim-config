@@ -1,7 +1,6 @@
+-- pyrefly is not managed here: it runs the Bazel-pinned executable (see
+-- config.zoolander.ensure_pyrefly).
 local pinned_lsp_versions = {
-    -- Newer ty releases still reject Zoolander's uv-style py_universe
-    -- metadata, so version bumps alone don't remove the overlay workaround.
-    ty = "0.0.62",
     ruff = "0.15.6",
 }
 
